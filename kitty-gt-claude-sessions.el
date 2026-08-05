@@ -39,30 +39,6 @@ Called with `agents --json' to enumerate live sessions."
   :type 'string
   :group 'kitty-gt-claude-sessions)
 
-(defface kitty-gt-claude-sessions-status-idle
-  '((t :inherit shadow))
-  "Face for idle Claude sessions.
-Defined in terms of `shadow' so the appearance follows the active theme."
-  :group 'kitty-gt-claude-sessions)
-
-(defface kitty-gt-claude-sessions-status-busy
-  '((t :inherit (warning bold)))
-  "Face for busy Claude sessions.
-Composed from `warning' and `bold' so busy rows stand out a bit while
-following the active theme's warning colour.  `warning' is listed first
-so its foreground wins over any colour that a theme may have applied to
-`bold'."
-  :group 'kitty-gt-claude-sessions)
-
-(defface kitty-gt-claude-sessions-status-waiting
-  '((t :inherit (error bold)))
-  "Face for Claude sessions waiting for user input.
-Composed from `error' and `bold' so waiting rows stand out strongly
-while following the active theme's error colour.  `error' is listed
-first so its foreground wins over any colour that a theme may have
-applied to `bold'."
-  :group 'kitty-gt-claude-sessions)
-
 (defun kitty-gt-claude-sessions--fetch ()
   "Return the list of live Claude sessions as parsed JSON alists.
 Runs `<kitty-gt-claude-sessions-command> agents --json' and parses
@@ -98,12 +74,21 @@ KITTY-DATA is the result of `kitty-gt--fetch-data'."
    kitty-data))
 
 (defun kitty-gt-claude-sessions--face-for-status (status)
-  "Return the face symbol appropriate for STATUS."
+  "Return the vanilla Emacs face that best conveys STATUS.
+Uses built-in faces (`shadow', `warning', `error', `success',
+`font-lock-comment-face') so the appearance follows whatever theme is
+active without needing per-package colour customisation."
   (pcase status
-    ("idle"    'kitty-gt-claude-sessions-status-idle)
-    ("busy"    'kitty-gt-claude-sessions-status-busy)
-    ("waiting" 'kitty-gt-claude-sessions-status-waiting)
-    (_         'default)))
+    ("idle"      'shadow)
+    ("busy"      'warning)
+    ("waiting"   'error)
+    ("completed" 'success)
+    ("done"      'success)
+    ("error"     'error)
+    ("failed"    'error)
+    ("queued"    'font-lock-comment-face)
+    ("pending"   'font-lock-comment-face)
+    (_           'default)))
 
 (defun kitty-gt-claude-sessions--format-status (status)
   "Return STATUS string propertised with an appropriate face."
