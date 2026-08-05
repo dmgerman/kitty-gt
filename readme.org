@@ -1,0 +1,205 @@
+#+TITLE: kitty-gt
+#+OPTIONS: toc:2 num:nil
+
+Control a running [[https://sw.kovidgoyal.net/kitty/][Kitty terminal]] from Emacs over its
+[[https://sw.kovidgoyal.net/kitty/remote-control/][remote-control socket]]: discover the control socket, invoke =kitty @=
+commands, parse the JSON returned by =kitty @ ls=, focus tabs, send
+text, execute commands, and inspect the foreground processes running
+inside each tab.
+
+Also provides two tabulated-list managers:
+
+- =kitty-gt-tab-manager= — every open tab across every OS window,
+  with per-tab metadata (OS window index, active foreground PID,
+  process count, cwd, last cmdline, optional Claude Code session
+  status).
+- =kitty-gt-claude-sessions= — every live [[https://docs.claude.com/en/docs/claude-code][Claude Code]] session (as
+  reported by =claude-sail.sh agents --json=), cross-linked to its
+  host Kitty tab by PID, with the last user prompt parsed from the
+  session's JSONL transcript.
+
+* Requirements
+
+- Emacs 27.1 or newer.
+- macOS.  The =kitty-gt-focus-app= helper calls Hammerspoon's
+  =dmgAppMgr= to raise the Kitty application after switching tabs.
+- The =kitty= executable on =PATH= and Kitty configured for remote
+  control (=allow_remote_control yes= plus a =--listen-on= socket,
+  or the default per-process socket kitty-gt auto-discovers under
+  =/tmp=).
+- Optional: [[https://docs.claude.com/en/docs/claude-code][Claude Code]] and =claude-sail.sh= on =PATH= for the
+  claude-sessions manager and the optional Claude column in the tab
+  manager.
+
+* Installation
+
+Clone into your Emacs =modules/= directory, then load the package
+locally.  With =use-package= + =straight.el=:
+
+#+begin_src emacs-lisp
+(use-package kitty-gt
+  :straight nil
+  :load-path "~/.emacs.d/modules/kitty-gt"
+  :commands (kitty-gt-go
+             kitty-gt-new-tab
+             kitty-gt-new-oswindow
+             kitty-gt-switch-to-oswindow
+             kitty-gt-switch-to-oswinidx
+             kitty-gt-focus-app
+             kitty-gt-tab-manager
+             kitty-gt-claude-sessions)
+  :config
+  ;; Optional: pull in the Claude Code sessions manager.
+  (require 'kitty-gt-claude-sessions)
+  ;; Optional: also show a Claude column in the tab manager
+  ;; (adds one `claude-sail.sh agents --json' call per refresh).
+  (setq kitty-gt-tab-manager-show-claude-column t))
+#+end_src
+
+Only =kitty-gt= is autoloaded by default; the Claude sessions manager
+is opt-in via =(require 'kitty-gt-claude-sessions)=.
+
+* Interactive commands
+
+| Command                       | Purpose                                                                          |
+|-------------------------------+----------------------------------------------------------------------------------|
+| =kitty-gt-go=                 | Interactively switch to a Kitty tab by title; offers to create one if missing.   |
+| =kitty-gt-new-tab=            | Create a new tab with a given title in an OS window (prompts if there are many). |
+| =kitty-gt-new-oswindow=       | Create a new OS window, optionally with a titled first tab.                      |
+| =kitty-gt-switch-to-oswindow= | Interactively switch to a Kitty OS window, showing its active tab title.         |
+| =kitty-gt-focus-app=          | Raise the Kitty macOS application (via Hammerspoon).                             |
+| =kitty-gt-tab-manager=        | Open the tab-manager buffer described below.                                     |
+| =kitty-gt-claude-sessions=    | Open the Claude sessions buffer described below.                                 |
+
+* kitty-gt-tab-manager
+
+=M-x kitty-gt-tab-manager= opens =*kitty-tab-manager*=: one row per
+Kitty tab, sorted by Kitty's MRU history by default (most recently
+active first).  The Claude column is opt-in — see
+[[#configuration][Configuration]].
+
+** Columns
+
+| Column | Meaning                                                                                             |
+|--------+-----------------------------------------------------------------------------------------------------|
+| Cur    | =*= if the tab is the active tab of its OS window                                                   |
+| OSW    | 1-based OS Window index (which of your Kitty windows the tab belongs to)                            |
+| Title  | Tab title (as Kitty reports it — dynamic OSC updates from the running program are reflected)        |
+| Cmd    | =last_reported_cmdline= for the active pane, falling back to the first foreground process's =argv[0]= |
+| Procs  | Number of foreground processes across every pane in the tab (see below)                             |
+| PID    | Active pane's first foreground-process PID                                                          |
+| Claude | Live Claude session status (=idle= / =busy= / =waiting=) when the tab hosts a Claude Code session   |
+| CWD    | Working directory of the active pane's foreground process, with fallback to the pane's own cwd      |
+
+=Procs= counts every entry Kitty lists under =foreground_processes=
+for every pane in the tab.  =1= means only the shell process is
+running; higher numbers mean the shell has spawned child processes
+(e.g. =zsh -> claude -> node= is =3=).
+
+** Keys
+
+| Key   | Command                                     |
+|-------+---------------------------------------------|
+| =RET= | Focus the tab in Kitty                      |
+| =d=   | Open dired on the tab's cwd (this window)   |
+| =D=   | Open dired on the tab's cwd (other window)  |
+| =r=   | Rename the tab (delegates to =set-tab-title=) |
+| =s=   | Cycle sort: MRU → Title → Cmd → CWD → PID → OSW → MRU |
+| =S=   | tabulated-list's built-in per-column sort   |
+| =g=   | Refresh                                     |
+| =q=   | Quit window                                 |
+
+Numeric columns (=OSW=, =PID=, =Procs=) sort on the underlying
+integer stored on each row's id plist — not on the displayed
+strings.
+
+Renaming a tab through =r= disables Kitty's subsequent OSC title
+updates for that tab (a Kitty rule, not a bug in this code); the
+spinner glyph of an active program will stop updating in the Title
+column afterwards.
+
+* kitty-gt-claude-sessions
+
+=M-x kitty-gt-claude-sessions= opens =*claude-sessions*=: one row
+per live Claude Code session as reported by
+=claude-sail.sh agents --json=, associated with the Kitty tab that
+runs the session by matching the session PID against =kitty @ ls=
+data.
+
+** Columns
+
+| Column         | Meaning                                                                             |
+|----------------+-------------------------------------------------------------------------------------|
+| Status         | =idle= / =busy= / =waiting=, painted with a status face                             |
+| Kind           | Agent kind (=interactive=, etc.)                                                    |
+| Started        | Relative time since the session started                                             |
+| Last           | Relative time since the transcript file was last modified (proxy for last activity) |
+| Kitty tab      | Title of the Kitty tab hosting the session PID                                      |
+| CWD or Prompt  | Toggleable: session's working directory or the last user prompt from the transcript |
+
+Default order is by =Last= descending — most recently active session
+at the top.
+
+The Prompt column is populated by walking
+=~/.claude/projects/<enc-cwd>/<sessionId>.jsonl= backwards for the
+newest user-typed text, stripping =<system-reminder>= and
+=<user-prompt-submit-hook>= injections and =tool_result= content,
+collapsing whitespace, and truncating to
+=kitty-gt-claude-sessions-prompt-max-length= characters (default
+=100=).  Prompt lookup happens only when the Prompt column is
+active; toggling back to CWD does not re-scan any JSONL files.
+
+** Keys
+
+| Key   | Command                                                                          |
+|-------+----------------------------------------------------------------------------------|
+| =RET= | Switch focus to the Kitty tab hosting the session                                |
+| =o=   | Visit the org-roam node with id =claude-<sessionId>= in this window              |
+| =O=   | Same, in another window                                                          |
+| =d=   | Dired on the session's cwd (this window)                                         |
+| =D=   | Dired on the session's cwd (other window)                                        |
+| =r=   | Rename the host Kitty tab                                                        |
+| =s=   | Cycle sort: Last → Status → Started → Kitty tab → CWD/Prompt → Last              |
+| =S=   | tabulated-list's built-in per-column sort                                        |
+| =t=   | Toggle the last column between CWD and Prompt                                    |
+| =w=   | Copy the session UUID to the kill ring                                           |
+| =g=   | Refresh                                                                          |
+| =q=   | Quit window                                                                      |
+
+The =o= / =O= commands signal =user-error= when no org-roam node
+with the derived id exists — they do not fall back to prompting for
+one.
+
+* Configuration
+:PROPERTIES:
+:CUSTOM_ID: configuration
+:END:
+
+Public =defcustom= variables:
+
+| Variable                                          | Default              | Meaning                                                                         |
+|---------------------------------------------------+----------------------+---------------------------------------------------------------------------------|
+| =kitty-gt-tab-manager-show-claude-column=         | =nil=                | Show a Claude column in the tab manager (adds a =claude-sail.sh= shell-out).    |
+| =kitty-gt-claude-sessions-command=                | =claude=             | Executable used for =agents --json=.  Override for a wrapper script.            |
+| =kitty-gt-claude-sessions-projects-dir=           | =~/.claude/projects= | Where Claude Code stores per-project JSONL transcripts.                         |
+| =kitty-gt-claude-sessions-prompt-max-length=      | =100=                | Character cap for the truncated Prompt column.                                  |
+
+* Notes
+
+- Kitty exposes no per-tab "last input" timestamp.  The claude-sessions
+  manager uses the transcript JSONL file mtime as a proxy; the tab
+  manager relies on Kitty's own =active_tab_history= (its MRU list).
+- The tab manager does /not/ hard-require the Claude sessions module.
+  When =kitty-gt-tab-manager-show-claude-column= is =t= but
+  =kitty-gt-claude-sessions= is not loaded, or =claude-sail.sh= is
+  missing or errors, the Claude column stays empty — no signal is
+  raised.
+- All tabulated-list buffers use built-in Emacs faces (=shadow=,
+  =warning=, =error=, =success=, =font-lock-comment-face=,
+  =tab-bar-tab=, =tab-bar-tab-inactive=), so the appearance follows
+  whatever theme is active.
+- Kitty's own title matcher treats whitespace as a Boolean operator.
+  =kitty-gt-go= and the tab-manager focus commands resolve the tab
+  id first, so titles that contain spaces work correctly.  If you
+  script Kitty directly with =kitty @ focus-tab --match title:...=,
+  titles with spaces will select the wrong tab or none at all.
