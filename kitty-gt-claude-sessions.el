@@ -14,14 +14,17 @@
 
 ;; Buffer listing live Claude Code sessions returned by
 ;; `<kitty-gt-claude-sessions-command> agents --json'.  Each row shows
-;; the session status, when it started, the kitty tab that hosts its
-;; process (matched by PID against `kitty-gt--fetch-data'), and a
-;; toggleable last column: either the session's CWD, or the last user
-;; prompt parsed from the JSONL transcript at
-;; `~/.claude/projects/<enc-cwd>/<sessionId>.jsonl'.  RET switches the
-;; focused kitty window to that tab via `kitty-gt-focus-tab-by-id';
-;; t toggles CWD / Prompt; r renames the tab; w copies the session
-;; UUID; g refreshes.
+;; the session status, when it started, when it was last active (mtime
+;; of the JSONL transcript), the kitty tab that hosts its process
+;; (matched by PID against `kitty-gt--fetch-data'), and a toggleable
+;; last column: either the session's CWD, or the last user prompt
+;; parsed from the transcript at
+;; `~/.claude/projects/<enc-cwd>/<sessionId>.jsonl'.  Default sort is
+;; Last-active newest first.  Keys: RET focuses the kitty tab; o / O
+;; visit the org-roam node whose id is `claude-<sessionId>' in this
+;; window / another window; s cycles the sort key through Last ->
+;; Status -> Started -> Kitty tab -> (CWD|Prompt); t toggles CWD /
+;; Prompt; r renames the tab; w copies the session UUID; g refreshes.
 
 ;;; Code:
 
@@ -31,6 +34,9 @@
 (require 'tabulated-list)
 (require 'dired)
 (require 'kitty-gt-core)
+
+(declare-function org-roam-node-from-id "org-roam-node" (id))
+(declare-function org-roam-node-visit "org-roam-node" (node &optional other-window force))
 
 (defgroup kitty-gt-claude-sessions nil
   "List of live Claude Code sessions and their Kitty tabs."
@@ -60,6 +66,12 @@ Longer prompts are truncated with a trailing ellipsis."
 Either `cwd' (the session's working directory) or `prompt' (the last
 user prompt extracted from the session transcript).  Buffer-local so
 each list buffer can toggle independently.")
+
+(defvar-local kitty-gt-claude-sessions--sort-cycle-idx 0
+  "Buffer-local position within `kitty-gt-claude-sessions--sort-cycle'.
+0 = Last (default), then Status, Started, Kitty tab, last column
+\(CWD or Prompt\).  Incremented modulo 5 by
+`kitty-gt-claude-sessions-sort-cycle'.")
 
 (defun kitty-gt-claude-sessions--fetch ()
   "Return the list of live Claude sessions as parsed JSON alists.
@@ -109,6 +121,15 @@ Returns nil if the file does not exist or is unreadable."
                kitty-gt-claude-sessions-projects-dir))
          (file (expand-file-name (format "%s.jsonl" session-id) dir)))
     (and (file-readable-p file) file)))
+
+(defun kitty-gt-claude-sessions--session-mtime (cwd session-id)
+  "Return the transcript file mtime for SESSION-ID under CWD as a float, or nil.
+Claude Code appends to the JSONL on every event, so file mtime is a
+cheap proxy for the time of the last interaction (user prompt, model
+turn, or tool call)."
+  (when-let* ((file (kitty-gt-claude-sessions--session-log-file cwd session-id))
+              (attrs (file-attributes file)))
+    (float-time (file-attribute-modification-time attrs))))
 
 (defun kitty-gt-claude-sessions--strip-injections (text)
   "Remove hook / reminder blocks from TEXT.
@@ -212,16 +233,33 @@ active without needing per-package colour customisation."
   (propertize (or status "?") 'face
               (kitty-gt-claude-sessions--face-for-status status)))
 
-(defun kitty-gt-claude-sessions--format-started-at (ms)
-  "Format epoch MS (milliseconds) as a relative time string."
-  (if (not (numberp ms))
+(defun kitty-gt-claude-sessions--format-relative (secs)
+  "Format epoch time SECS (seconds since 1970) as `NN{s,m,h,d} ago'.
+Returns \"?\" when SECS is not a number."
+  (if (not (numberp secs))
       "?"
-    (let ((delta (- (float-time) (/ ms 1000.0))))
+    (let ((delta (- (float-time) secs)))
       (cond
        ((< delta 60)    (format "%ds ago" (round delta)))
        ((< delta 3600)  (format "%dm ago" (round (/ delta 60))))
        ((< delta 86400) (format "%dh ago" (round (/ delta 3600))))
        (t               (format "%dd ago" (round (/ delta 86400))))))))
+
+(defun kitty-gt-claude-sessions--format-started-at (ms)
+  "Format claude-sail's epoch MS (milliseconds) as a relative time string."
+  (kitty-gt-claude-sessions--format-relative
+   (and (numberp ms) (/ ms 1000.0))))
+
+(defun kitty-gt-claude-sessions--id-numeric-sort (key)
+  "Return a predicate that sorts tabulated-list entries by numeric plist KEY.
+KEY is a keyword stored on the entry id plist (e.g. `:mtime',
+`:started').  Missing / non-numeric values sort as -infinity, which
+under ascending order puts them first and under descending (the FLIP
+setting for time columns) puts them last."
+  (lambda (a b)
+    (let ((va (or (plist-get (car a) key) most-negative-fixnum))
+          (vb (or (plist-get (car b) key) most-negative-fixnum)))
+      (< va vb))))
 
 (defun kitty-gt-claude-sessions--last-column-text (cwd sid)
   "Return the string shown in the toggleable last column for a session.
@@ -236,18 +274,25 @@ piece is unavailable."
                  ""))
     (_       (or cwd ""))))
 
+(defun kitty-gt-claude-sessions--last-column-name ()
+  "Return the header string for the toggleable last column."
+  (if (eq kitty-gt-claude-sessions--display-column 'prompt) "Prompt" "CWD"))
+
 (defun kitty-gt-claude-sessions--format ()
   "Return the `tabulated-list-format' vector for the current display mode.
 The last column's header text tracks
-`kitty-gt-claude-sessions--display-column' (CWD or Prompt)."
+`kitty-gt-claude-sessions--display-column' (CWD or Prompt).  The
+Started and Last columns supply numeric sort predicates that read the
+underlying epoch from each entry's id plist, so sorting does not use
+the human-readable `NNm ago' strings."
   (vector '("Status"     8 t)
           '("Kind"      12 t)
-          '("Started"   10 t)
+          (list "Started" 10
+                (kitty-gt-claude-sessions--id-numeric-sort :started))
+          (list "Last"    10
+                (kitty-gt-claude-sessions--id-numeric-sort :mtime))
           '("Kitty tab" 30 t)
-          (list (if (eq kitty-gt-claude-sessions--display-column 'prompt)
-                    "Prompt"
-                  "CWD")
-                0 t)))
+          (list (kitty-gt-claude-sessions--last-column-name) 0 t)))
 
 (defun kitty-gt-claude-sessions--entries ()
   "Build tabulated-list entries for `kitty-gt-claude-sessions-mode'.
@@ -270,21 +315,26 @@ buffer-local `kitty-gt-claude-sessions--display-column'."
                          (status  (alist-get 'status s))
                          (kind    (alist-get 'kind s))
                          (started (alist-get 'startedAt s))
+                         (started-secs (and (numberp started) (/ started 1000.0)))
                          (cwd     (alist-get 'cwd s))
+                         (mtime   (kitty-gt-claude-sessions--session-mtime cwd sid))
                          (tab     (kitty-gt-claude-sessions--pid-to-tab pid kitty-data))
                          (tab-id  (and tab (alist-get 'id tab)))
                          (title   (or (and tab (alist-get 'title tab)) "-"))
                          (rank    (or (and tab-id (gethash tab-id ranks)) -1))
                          (face    (kitty-gt-claude-sessions--face-for-status status))
                          (paint   (lambda (str) (propertize str 'face face)))
-                         (last    (kitty-gt-claude-sessions--last-column-text cwd sid)))
+                         (last-col (kitty-gt-claude-sessions--last-column-text cwd sid)))
                     (cons rank
-                          (list (list :sid sid :pid pid)
+                          (list (list :sid sid :pid pid
+                                      :started started-secs
+                                      :mtime mtime)
                                 (vector (kitty-gt-claude-sessions--format-status status)
                                         (funcall paint (or kind ""))
                                         (funcall paint (kitty-gt-claude-sessions--format-started-at started))
+                                        (funcall paint (kitty-gt-claude-sessions--format-relative mtime))
                                         (funcall paint title)
-                                        (funcall paint last))))))
+                                        (funcall paint last-col))))))
                 sessions)))
     (mapcar #'cdr (sort rows (lambda (a b) (> (car a) (car b)))))))
 
@@ -298,7 +348,10 @@ bindings instead of leaving them in place.")
 (define-key kitty-gt-claude-sessions-mode-map (kbd "RET") #'kitty-gt-claude-sessions-jump)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "d")   #'kitty-gt-claude-sessions-dired)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "D")   #'kitty-gt-claude-sessions-dired-other-window)
+(define-key kitty-gt-claude-sessions-mode-map (kbd "o")   #'kitty-gt-claude-sessions-visit-node)
+(define-key kitty-gt-claude-sessions-mode-map (kbd "O")   #'kitty-gt-claude-sessions-visit-node-other-window)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "r")   #'kitty-gt-claude-sessions-rename-tab)
+(define-key kitty-gt-claude-sessions-mode-map (kbd "s")   #'kitty-gt-claude-sessions-sort-cycle)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "t")   #'kitty-gt-claude-sessions-toggle-column)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "w")   #'kitty-gt-claude-sessions-copy-id)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "q")   #'quit-window)
@@ -309,7 +362,39 @@ bindings instead of leaving them in place.")
   (setq tabulated-list-format (kitty-gt-claude-sessions--format))
   (setq tabulated-list-padding 1)
   (setq tabulated-list-entries #'kitty-gt-claude-sessions--entries)
+  (setq tabulated-list-sort-key (kitty-gt-claude-sessions--sort-key-for-idx 0))
   (tabulated-list-init-header))
+
+(defun kitty-gt-claude-sessions--cycle-column-names ()
+  "Return the five column names participating in the sort cycle.
+Order matches the rotation Last -> Status -> Started -> Kitty tab ->
+<last column>.  The last entry tracks the current toggle state (CWD
+or Prompt)."
+  (list "Last" "Status" "Started" "Kitty tab"
+        (kitty-gt-claude-sessions--last-column-name)))
+
+(defun kitty-gt-claude-sessions--sort-key-for-idx (idx)
+  "Return the `tabulated-list-sort-key' cell for cycle position IDX.
+Time columns (Last, Started) flip to descending so newest activity
+sits at the top; text columns sort ascending."
+  (let ((name (nth idx (kitty-gt-claude-sessions--cycle-column-names))))
+    (cons name (if (member name '("Last" "Started")) t nil))))
+
+(defun kitty-gt-claude-sessions-sort-cycle ()
+  "Rotate the sort key through Last -> Status -> Started -> Kitty tab -> last.
+The rotation is buffer-local; the current position is remembered in
+`kitty-gt-claude-sessions--sort-cycle-idx'.  `tabulated-list-init-header'
+is called after switching the key so the arrow indicator moves to the
+new column instead of staying on the previous one."
+  (interactive)
+  (setq kitty-gt-claude-sessions--sort-cycle-idx
+        (mod (1+ kitty-gt-claude-sessions--sort-cycle-idx) 5))
+  (let ((key (kitty-gt-claude-sessions--sort-key-for-idx
+              kitty-gt-claude-sessions--sort-cycle-idx)))
+    (setq tabulated-list-sort-key key)
+    (tabulated-list-init-header)
+    (tabulated-list-print t)
+    (message "Sorting by %s%s" (car key) (if (cdr key) " (newest first)" ""))))
 
 (defun kitty-gt-claude-sessions-toggle-column ()
   "Toggle the last column between CWD and the last user prompt.
@@ -317,11 +402,16 @@ Flips the buffer-local `kitty-gt-claude-sessions--display-column',
 rebuilds the header, and reprints so per-session prompt text (parsed
 from `~/.claude/projects/<enc-cwd>/<sessionId>.jsonl') appears in
 place of the CWD.  Prompt lookup happens at print time so switching
-back to CWD is free."
+back to CWD is free.  If the sort cycle is currently on the last
+column, the sort key follows the rename so the arrow tracks the new
+header text."
   (interactive)
   (setq kitty-gt-claude-sessions--display-column
         (if (eq kitty-gt-claude-sessions--display-column 'prompt) 'cwd 'prompt))
   (setq tabulated-list-format (kitty-gt-claude-sessions--format))
+  (when (= kitty-gt-claude-sessions--sort-cycle-idx 4)
+    (setq tabulated-list-sort-key
+          (kitty-gt-claude-sessions--sort-key-for-idx 4)))
   (tabulated-list-init-header)
   (tabulated-list-print t)
   (message "kitty-gt-claude-sessions: showing %s"
@@ -404,6 +494,34 @@ Signals a `user-error' when no kitty tab hosts the session's PID."
       (user-error "No session at point"))
     (kill-new sid)
     (message "Copied %s" sid)))
+
+(defun kitty-gt-claude-sessions--visit-org-roam-node (other-window)
+  "Visit the org-roam node whose ID is `claude-<sessionId>' for the row at point.
+When OTHER-WINDOW is non-nil, open in another window.
+Signals a `user-error' when there is no row at point, no session id
+on the row, or no org-roam node with the derived id."
+  (let* ((id (tabulated-list-get-id))
+         (sid (plist-get id :sid)))
+    (unless sid
+      (user-error "No session at point"))
+    (let* ((node-id (concat "claude-" sid))
+           (node (org-roam-node-from-id node-id)))
+      (unless node
+        (user-error "No org-roam node with id %s" node-id))
+      (org-roam-node-visit node other-window))))
+
+(defun kitty-gt-claude-sessions-visit-node ()
+  "Visit the org-roam node linked to the session at point in this window.
+The node id is `claude-<sessionId>'.  Signals a `user-error' when no
+such node exists."
+  (interactive)
+  (kitty-gt-claude-sessions--visit-org-roam-node nil))
+
+(defun kitty-gt-claude-sessions-visit-node-other-window ()
+  "Visit the org-roam node linked to the session at point in another window.
+See `kitty-gt-claude-sessions-visit-node' for the id lookup rule."
+  (interactive)
+  (kitty-gt-claude-sessions--visit-org-roam-node t))
 
 ;;;###autoload
 (defun kitty-gt-claude-sessions ()
