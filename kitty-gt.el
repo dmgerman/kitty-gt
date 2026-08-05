@@ -18,13 +18,20 @@
 ;; socket (see <https://sw.kovidgoyal.net/kitty/remote-control/>).
 ;;
 ;; This file loads the primitives from `kitty-gt-core' and defines
-;; `kitty-gt-tabs', a tabulated-list buffer showing every open Kitty
-;; tab across all OS windows, ordered by Kitty's MRU history.  RET
-;; focuses a tab, r renames it, d / D open dired on its cwd, g
-;; refreshes.
+;; `kitty-gt-tab-manager', a tabulated-list buffer showing every open
+;; Kitty tab across all OS windows with per-tab metadata (OS window
+;; index, active foreground PID, foreground-process count, live Claude
+;; session status if any, cwd and last cmdline).  Default order is
+;; Kitty's MRU history (currently-active tab first).  RET focuses a
+;; tab; d / D open dired on its cwd; r renames it; s cycles the sort
+;; key through Title -> Cmd -> CWD -> PID -> OSW -> (MRU); g refreshes.
+;; The OSW column shows the 1-based OS Window index the tab lives in.
 ;;
-;; For the Claude Code sessions companion, load `kitty-gt-claude-sessions'
-;; separately.
+;; For the Claude Code sessions companion, load
+;; `kitty-gt-claude-sessions' separately.  When that file is loaded,
+;; the tab manager's Claude column is populated by matching each
+;; tab's foreground PIDs against `agents --json' output; otherwise it
+;; stays blank and no shell-out is issued.
 ;;
 ;; This library targets macOS and expects the `kitty' executable on
 ;; PATH.  `kitty-gt-focus-app' additionally depends on Hammerspoon
@@ -38,31 +45,58 @@
 (require 'dired)
 (require 'kitty-gt-core)
 
-(defun kitty-gt-tabs--flat-tabs (kitty-data)
-  "Flatten KITTY-DATA into a single list of tab alists across all OS windows.
-KITTY-DATA is the result of `kitty-gt--fetch-data'."
-  (seq-mapcat (lambda (oswin) (alist-get 'tabs oswin))
-              kitty-data))
+(declare-function kitty-gt-claude-sessions--fetch "kitty-gt-claude-sessions" ())
+(declare-function kitty-gt-claude-sessions--face-for-status "kitty-gt-claude-sessions" (status))
 
-(defun kitty-gt-tabs--active-window (tab)
+(defgroup kitty-gt-tab-manager nil
+  "Tabulated list of Kitty tabs with per-tab metadata."
+  :group 'kitty-gt)
+
+(defcustom kitty-gt-tab-manager-show-claude-column nil
+  "When non-nil, show a Claude column in `kitty-gt-tab-manager'.
+The column reports the live claude-sail agent status
+\(idle / busy / waiting\) for the tab, matched by foreground PID.
+Populating it requires `kitty-gt-claude-sessions' to be loadable and
+issues one `claude-sail.sh agents --json' shell-out per refresh.  Off
+by default so the tab manager stays self-contained; users who want
+the cross-link set this to t (typically inside a `use-package
+:config' block)."
+  :type 'boolean
+  :group 'kitty-gt-tab-manager)
+
+;; ============================================================================
+;; Per-tab data extraction
+;; ============================================================================
+
+(defun kitty-gt-tab-manager--flat-tabs (kitty-data)
+  "Return a list of (OS-IDX . TAB) pairs across all OS windows in KITTY-DATA.
+OS-IDX is the 1-based position of the enclosing OS window."
+  (let (out (idx 0))
+    (dolist (oswin kitty-data)
+      (setq idx (1+ idx))
+      (dolist (tab (alist-get 'tabs oswin))
+        (push (cons idx tab) out)))
+    (nreverse out)))
+
+(defun kitty-gt-tab-manager--active-window (tab)
   "Return the active window alist for TAB, falling back to the first."
   (let ((windows (alist-get 'windows tab)))
     (or (seq-find (lambda (w) (eq (alist-get 'is_active w) t)) windows)
         (car windows))))
 
-(defun kitty-gt-tabs--primary-cwd (window)
+(defun kitty-gt-tab-manager--primary-cwd (window)
   "Return the most useful cwd string for WINDOW.
 Walks `foreground_processes' for the first non-nil cwd (the shell or
 its child, which tracks where the user is actually working) and falls
 back to the window's own cwd.  Kitty's window-level cwd is usually the
-shell's initial launch directory (e.g. HOME), which is rarely what the
-user wants to see."
+shell's initial launch directory (e.g. HOME), which is rarely what
+the user wants to see."
   (or (seq-some (lambda (p) (alist-get 'cwd p))
                 (alist-get 'foreground_processes window))
       (alist-get 'cwd window)
       ""))
 
-(defun kitty-gt-tabs--primary-cmdline (window)
+(defun kitty-gt-tab-manager--primary-cmdline (window)
   "Return the primary foreground-process cmdline string for WINDOW.
 Prefers kitty's own `last_reported_cmdline' field, which tracks the
 interactive program the user is looking at (e.g. `claude', `vim').
@@ -73,13 +107,92 @@ Falls back to the first `foreground_processes' entry."
                       (car (alist-get 'foreground_processes window))))
       ""))
 
-(defun kitty-gt-tabs--entries ()
-  "Build tabulated-list entries for `kitty-gt-tabs-mode'.
-Row id is the kitty tab id (integer).  Rows are sorted by
-`kitty-gt--mru-rank-map': currently-active tab first, then by
-`active_tab_history' most-recent-first."
+(defun kitty-gt-tab-manager--tab-pids (tab)
+  "Return the list of foreground-process PIDs across every window in TAB."
+  (seq-mapcat
+   (lambda (win)
+     (mapcar (lambda (proc) (alist-get 'pid proc))
+             (alist-get 'foreground_processes win)))
+   (alist-get 'windows tab)))
+
+(defun kitty-gt-tab-manager--active-pid (win)
+  "Return the first foreground-process PID of WIN, or nil."
+  (alist-get 'pid (car (alist-get 'foreground_processes win))))
+
+(defun kitty-gt-tab-manager--proc-count (tab)
+  "Return the total number of foreground processes across every window in TAB."
+  (apply #'+ (mapcar (lambda (win)
+                       (length (alist-get 'foreground_processes win)))
+                     (alist-get 'windows tab))))
+
+;; ============================================================================
+;; Soft Claude sessions cross-link
+;; ============================================================================
+
+(defun kitty-gt-tab-manager--claude-pid-map ()
+  "Return a hash-table mapping PID -> (SID . STATUS) for live Claude sessions.
+Returns an empty table when `kitty-gt-claude-sessions' is not loaded
+or the fetch fails (so a missing or broken `claude-sail.sh' cannot
+wedge the tab manager)."
+  (let ((tbl (make-hash-table :test 'eql)))
+    (when (fboundp 'kitty-gt-claude-sessions--fetch)
+      (let ((sessions (condition-case nil
+                          (kitty-gt-claude-sessions--fetch)
+                        (error nil))))
+        (dolist (s sessions)
+          (let ((pid (alist-get 'pid s))
+                (sid (alist-get 'sessionId s))
+                (status (alist-get 'status s)))
+            (when (numberp pid)
+              (puthash pid (cons sid status) tbl))))))
+    tbl))
+
+(defun kitty-gt-tab-manager--tab-claude (tab pid-map)
+  "Return (SID . STATUS) if any PID in TAB matches PID-MAP, else nil."
+  (seq-some (lambda (pid) (gethash pid pid-map))
+            (kitty-gt-tab-manager--tab-pids tab)))
+
+(defun kitty-gt-tab-manager--paint-claude (status)
+  "Return STATUS propertised with the claude-sessions face when available.
+When `kitty-gt-claude-sessions' is not loaded, falls back to `default'."
+  (if (and status (fboundp 'kitty-gt-claude-sessions--face-for-status))
+      (propertize status 'face (kitty-gt-claude-sessions--face-for-status status))
+    (or status "")))
+
+;; ============================================================================
+;; Entries + tabulated-list format
+;; ============================================================================
+
+(defun kitty-gt-tab-manager--format ()
+  "Return the `tabulated-list-format' vector for `kitty-gt-tab-manager-mode'.
+Numeric columns (OSW, Procs, PID) sort via id-plist keys through
+`kitty-gt--id-numeric-sort'; text columns sort by string.  The Claude
+column is inserted only when `kitty-gt-tab-manager-show-claude-column'
+is non-nil."
+  (vconcat
+   (list '("Cur"   3 t)
+         (list "OSW"    5 (kitty-gt--id-numeric-sort :os-idx))
+         '("Title" 25 t)
+         '("Cmd"   36 t)
+         (list "Procs"  6 (kitty-gt--id-numeric-sort :procs))
+         (list "PID"    7 (kitty-gt--id-numeric-sort :pid)))
+   (when kitty-gt-tab-manager-show-claude-column
+     (list '("Claude" 9 t)))
+   (list '("CWD"    0 t))))
+
+(defun kitty-gt-tab-manager--entries ()
+  "Build tabulated-list entries for `kitty-gt-tab-manager-mode'.
+Row id is a plist keyed by `:tid' (kitty tab id, used by RET focus and
+by `set-tab-title'), `:pid', `:cwd', `:os-idx' (numeric sort),
+`:procs' (numeric sort) and, when present, `:claude-sid' plus
+`:claude-status'.  Rows are emitted in `kitty-gt--mru-rank-map' order
+so that with `tabulated-list-sort-key' nil the buffer shows the
+currently-active tab first, then previously-active tabs, most-recent
+first."
   (let* ((kitty-data (kitty-gt--fetch-data))
          (ranks (kitty-gt--mru-rank-map kitty-data))
+         (pid-map (and kitty-gt-tab-manager-show-claude-column
+                       (kitty-gt-tab-manager--claude-pid-map)))
          (last-focused-active-tabs
           (seq-mapcat
            (lambda (oswin)
@@ -91,108 +204,178 @@ Row id is the kitty tab id (integer).  Rows are sorted by
            kitty-data))
          (rows
           (mapcar
-           (lambda (tab)
-             (let* ((tid    (alist-get 'id tab))
-                    (title  (or (alist-get 'title tab) ""))
-                    (win    (kitty-gt-tabs--active-window tab))
-                    (cwd    (or (and win (kitty-gt-tabs--primary-cwd win)) ""))
-                    (cmd    (or (and win (kitty-gt-tabs--primary-cmdline win)) ""))
-                    (active (eq (alist-get 'is_active tab) t))
-                    (cur    (if active "*" ""))
-                    (rank   (or (gethash tid ranks) -1))
-                    (face   (cond
-                             ((memq tid last-focused-active-tabs) 'tab-bar-tab)
-                             (active 'tab-bar-tab-inactive)))
-                    (paint  (if face
-                                (lambda (s) (propertize s 'face face))
-                              #'identity)))
+           (lambda (pair)
+             (let* ((os-idx  (car pair))
+                    (tab     (cdr pair))
+                    (tid     (alist-get 'id tab))
+                    (title   (or (alist-get 'title tab) ""))
+                    (win     (kitty-gt-tab-manager--active-window tab))
+                    (cwd     (or (and win (kitty-gt-tab-manager--primary-cwd win)) ""))
+                    (cmd     (or (and win (kitty-gt-tab-manager--primary-cmdline win)) ""))
+                    (pid     (and win (kitty-gt-tab-manager--active-pid win)))
+                    (procs   (kitty-gt-tab-manager--proc-count tab))
+                    (claude  (and pid-map
+                                  (kitty-gt-tab-manager--tab-claude tab pid-map)))
+                    (sid     (car-safe claude))
+                    (status  (cdr-safe claude))
+                    (active  (eq (alist-get 'is_active tab) t))
+                    (cur     (if active "*" ""))
+                    (rank    (or (gethash tid ranks) -1))
+                    (face    (cond
+                              ((memq tid last-focused-active-tabs) 'tab-bar-tab)
+                              (active 'tab-bar-tab-inactive)))
+                    (paint   (if face
+                                 (lambda (s) (propertize s 'face face))
+                               #'identity)))
                (cons rank
-                     (list tid (vector (funcall paint cur)
-                                       (funcall paint title)
-                                       (funcall paint cmd)
-                                       (funcall paint cwd))))))
-           (kitty-gt-tabs--flat-tabs kitty-data))))
+                     (list (list :tid tid
+                                 :pid pid
+                                 :cwd cwd
+                                 :os-idx os-idx
+                                 :procs procs
+                                 :claude-sid sid
+                                 :claude-status status)
+                           (vconcat
+                            (list (funcall paint cur)
+                                  (funcall paint (number-to-string os-idx))
+                                  (funcall paint title)
+                                  (funcall paint cmd)
+                                  (funcall paint (number-to-string procs))
+                                  (funcall paint (if pid (number-to-string pid) "")))
+                            (when kitty-gt-tab-manager-show-claude-column
+                              (list (kitty-gt-tab-manager--paint-claude status)))
+                            (list (funcall paint cwd)))))))
+           (kitty-gt-tab-manager--flat-tabs kitty-data))))
     (mapcar #'cdr (sort rows (lambda (a b) (> (car a) (car b)))))))
 
-(defvar kitty-gt-tabs-mode-map (make-sparse-keymap)
-  "Keymap for `kitty-gt-tabs-mode'.
+;; ============================================================================
+;; Keymap
+;; ============================================================================
+
+(defvar kitty-gt-tab-manager-mode-map (make-sparse-keymap)
+  "Keymap for `kitty-gt-tab-manager-mode'.
 Bindings are (re)applied at load time by unconditional `define-key'
 calls below the defvar, so re-evaluating this file replaces stale
 bindings instead of leaving them in place.")
 
-(set-keymap-parent kitty-gt-tabs-mode-map tabulated-list-mode-map)
-(define-key kitty-gt-tabs-mode-map (kbd "RET") #'kitty-gt-tabs-focus)
-(define-key kitty-gt-tabs-mode-map (kbd "d")   #'kitty-gt-tabs-dired)
-(define-key kitty-gt-tabs-mode-map (kbd "D")   #'kitty-gt-tabs-dired-other-window)
-(define-key kitty-gt-tabs-mode-map (kbd "r")   #'kitty-gt-tabs-rename)
-(define-key kitty-gt-tabs-mode-map (kbd "q")   #'quit-window)
+(set-keymap-parent kitty-gt-tab-manager-mode-map tabulated-list-mode-map)
+(define-key kitty-gt-tab-manager-mode-map (kbd "RET") #'kitty-gt-tab-manager-focus)
+(define-key kitty-gt-tab-manager-mode-map (kbd "d")   #'kitty-gt-tab-manager-dired)
+(define-key kitty-gt-tab-manager-mode-map (kbd "D")   #'kitty-gt-tab-manager-dired-other-window)
+(define-key kitty-gt-tab-manager-mode-map (kbd "r")   #'kitty-gt-tab-manager-rename)
+(define-key kitty-gt-tab-manager-mode-map (kbd "s")   #'kitty-gt-tab-manager-sort-cycle)
+(define-key kitty-gt-tab-manager-mode-map (kbd "q")   #'quit-window)
 
-(define-derived-mode kitty-gt-tabs-mode tabulated-list-mode
+;; ============================================================================
+;; Sort cycle
+;; ============================================================================
+
+(defvar-local kitty-gt-tab-manager--sort-cycle-idx 0
+  "Buffer-local position within `kitty-gt-tab-manager--cycle-column-names'.
+Position 0 = MRU (no sort key, header shows no arrow); subsequent
+positions activate a real column sort.")
+
+(defun kitty-gt-tab-manager--cycle-column-names ()
+  "Return the ordered list of sort-cycle labels.
+Position 0 is nil (MRU); the rest are column names in the order the
+user asked for."
+  (list nil "Title" "Cmd" "CWD" "PID" "OSW"))
+
+(defun kitty-gt-tab-manager--sort-key-for-idx (idx)
+  "Return the `tabulated-list-sort-key' value for cycle position IDX.
+Position 0 yields nil (MRU order, no arrow); numeric columns flip to
+descending so larger PIDs / OS-indices sort last-first is intuitive;
+text columns sort ascending."
+  (let ((name (nth idx (kitty-gt-tab-manager--cycle-column-names))))
+    (cond
+     ((null name) nil)
+     ((member name '("PID" "OSW")) (cons name t))
+     (t (cons name nil)))))
+
+(defun kitty-gt-tab-manager-sort-cycle ()
+  "Rotate the sort key through MRU -> Title -> Cmd -> CWD -> PID -> OSW.
+The rotation is buffer-local; the current position is remembered in
+`kitty-gt-tab-manager--sort-cycle-idx'.  `tabulated-list-init-header'
+is called after switching the key so the arrow indicator moves to the
+new column (or disappears in the MRU state)."
+  (interactive)
+  (setq kitty-gt-tab-manager--sort-cycle-idx
+        (mod (1+ kitty-gt-tab-manager--sort-cycle-idx) 6))
+  (let ((key (kitty-gt-tab-manager--sort-key-for-idx
+              kitty-gt-tab-manager--sort-cycle-idx)))
+    (setq tabulated-list-sort-key key)
+    (tabulated-list-init-header)
+    (tabulated-list-print t)
+    (message "Sorting by %s%s"
+             (or (car key) "MRU")
+             (if (cdr key) " (largest first)" ""))))
+
+;; ============================================================================
+;; Mode + commands
+;; ============================================================================
+
+(define-derived-mode kitty-gt-tab-manager-mode tabulated-list-mode
   "KittyTabs"
   "Major mode for listing kitty tabs across all OS windows."
-  (setq tabulated-list-format
-        [("Cur"    3 t)
-         ("Title" 30 t)
-         ("Cmd"   20 t)
-         ("CWD"    0 t)])
+  (setq tabulated-list-format (kitty-gt-tab-manager--format))
   (setq tabulated-list-padding 1)
-  (setq tabulated-list-entries #'kitty-gt-tabs--entries)
+  (setq tabulated-list-entries #'kitty-gt-tab-manager--entries)
+  (setq tabulated-list-sort-key nil)
   (tabulated-list-init-header))
 
-(defun kitty-gt-tabs-focus ()
+(defun kitty-gt-tab-manager--row-id ()
+  "Return the row id plist at point, signalling `user-error' if absent."
+  (or (tabulated-list-get-id)
+      (user-error "No tab at point")))
+
+(defun kitty-gt-tab-manager-focus ()
   "Focus the kitty tab at point."
   (interactive)
-  (let ((tabid (tabulated-list-get-id)))
-    (unless tabid
-      (user-error "No tab at point"))
-    (kitty-gt-focus-tab-by-id tabid)))
+  (kitty-gt-focus-tab-by-id (plist-get (kitty-gt-tab-manager--row-id) :tid)))
 
-(defun kitty-gt-tabs--row-cwd ()
+(defun kitty-gt-tab-manager--row-cwd ()
   "Return the CWD string for the row at point, or signal `user-error'."
-  (let* ((entry (tabulated-list-get-entry))
-         (cwd   (and entry (aref entry 3))))
+  (let ((cwd (plist-get (kitty-gt-tab-manager--row-id) :cwd)))
     (unless (and cwd (not (string-empty-p cwd)))
       (user-error "No CWD for this tab"))
     cwd))
 
-(defun kitty-gt-tabs-dired ()
+(defun kitty-gt-tab-manager-dired ()
   "Open dired on the CWD of the kitty tab at point (in the current window)."
   (interactive)
-  (dired (kitty-gt-tabs--row-cwd)))
+  (dired (kitty-gt-tab-manager--row-cwd)))
 
-(defun kitty-gt-tabs-dired-other-window ()
+(defun kitty-gt-tab-manager-dired-other-window ()
   "Open dired on the CWD of the kitty tab at point in another window."
   (interactive)
-  (dired-other-window (kitty-gt-tabs--row-cwd)))
+  (dired-other-window (kitty-gt-tab-manager--row-cwd)))
 
-(defun kitty-gt-tabs-rename ()
+(defun kitty-gt-tab-manager-rename ()
   "Rename the kitty tab at point.
 Prompts for a new title, defaulting to the current one.  See
 `kitty-gt-rename-tab-by-id' for the caveat about kitty freezing
 subsequent OSC title updates once a tab has been renamed."
   (interactive)
-  (let* ((tabid (tabulated-list-get-id))
+  (let* ((tid   (plist-get (kitty-gt-tab-manager--row-id) :tid))
          (entry (tabulated-list-get-entry))
-         (current (and entry (aref entry 1))))
-    (unless tabid
-      (user-error "No tab at point"))
+         (current (and entry (aref entry 2))))
     (let ((new-title (read-string
                       (format "Rename kitty tab %d (currently %S) to: "
-                              tabid current)
+                              tid current)
                       current)))
       (when (string-empty-p new-title)
         (user-error "Empty title, aborting"))
-      (kitty-gt-rename-tab-by-id tabid new-title)
+      (kitty-gt-rename-tab-by-id tid new-title)
       (tabulated-list-print t)
-      (message "Renamed kitty tab %d to %s" tabid new-title))))
+      (message "Renamed kitty tab %d to %s" tid new-title))))
 
 ;;;###autoload
-(defun kitty-gt-tabs ()
-  "Display all kitty tabs in `*kitty-tabs*'."
+(defun kitty-gt-tab-manager ()
+  "Display all kitty tabs in `*kitty-tab-manager*'."
   (interactive)
-  (let ((buf (get-buffer-create "*kitty-tabs*")))
+  (let ((buf (get-buffer-create "*kitty-tab-manager*")))
     (with-current-buffer buf
-      (kitty-gt-tabs-mode)
+      (kitty-gt-tab-manager-mode)
       (tabulated-list-print))
     (pop-to-buffer buf)))
 

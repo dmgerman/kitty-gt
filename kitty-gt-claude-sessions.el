@@ -250,16 +250,8 @@ Returns \"?\" when SECS is not a number."
   (kitty-gt-claude-sessions--format-relative
    (and (numberp ms) (/ ms 1000.0))))
 
-(defun kitty-gt-claude-sessions--id-numeric-sort (key)
-  "Return a predicate that sorts tabulated-list entries by numeric plist KEY.
-KEY is a keyword stored on the entry id plist (e.g. `:mtime',
-`:started').  Missing / non-numeric values sort as -infinity, which
-under ascending order puts them first and under descending (the FLIP
-setting for time columns) puts them last."
-  (lambda (a b)
-    (let ((va (or (plist-get (car a) key) most-negative-fixnum))
-          (vb (or (plist-get (car b) key) most-negative-fixnum)))
-      (< va vb))))
+;; Numeric-sort helper now lives in `kitty-gt-core' as
+;; `kitty-gt--id-numeric-sort'; see the sort keys on entry id plists.
 
 (defun kitty-gt-claude-sessions--last-column-text (cwd sid)
   "Return the string shown in the toggleable last column for a session.
@@ -288,9 +280,9 @@ the human-readable `NNm ago' strings."
   (vector '("Status"     8 t)
           '("Kind"      12 t)
           (list "Started" 10
-                (kitty-gt-claude-sessions--id-numeric-sort :started))
+                (kitty-gt--id-numeric-sort :started))
           (list "Last"    10
-                (kitty-gt-claude-sessions--id-numeric-sort :mtime))
+                (kitty-gt--id-numeric-sort :mtime))
           '("Kitty tab" 30 t)
           (list (kitty-gt-claude-sessions--last-column-name) 0 t)))
 

@@ -34,6 +34,25 @@
 (require 'subr-x)
 
 ;; ============================================================================
+;; SHARED UTILITIES
+;; ============================================================================
+
+(defun kitty-gt--id-numeric-sort (key)
+  "Return a predicate that sorts tabulated-list entries by numeric plist KEY.
+KEY is a keyword stored on the entry id plist (e.g. `:mtime',
+`:started', `:pid').  Missing / non-numeric values sort as -infinity,
+which under ascending order puts them first and under descending
+order (the FLIP setting used for time and MRU columns) puts them last.
+
+Shared by both `kitty-gt-tab-manager' and
+`kitty-gt-claude-sessions-mode'; each caller decides which id plist
+keys to expose."
+  (lambda (a b)
+    (let ((va (or (plist-get (car a) key) most-negative-fixnum))
+          (vb (or (plist-get (car b) key) most-negative-fixnum)))
+      (< va vb))))
+
+;; ============================================================================
 ;; CORE: Socket & Connection Management
 ;; ============================================================================
 
