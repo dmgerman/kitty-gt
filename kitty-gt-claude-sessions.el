@@ -42,9 +42,10 @@
   "List of live Claude Code sessions and their Kitty tabs."
   :group 'kitty-gt)
 
-(defcustom kitty-gt-claude-sessions-command "claude-sail.sh"
+(defcustom kitty-gt-claude-sessions-command "claude"
   "Executable used to invoke the Claude Code CLI.
-Called with `agents --json' to enumerate live sessions."
+Called with `agents --json' to enumerate live sessions.  Override
+this if you launch Claude through a wrapper script."
   :type 'string
   :group 'kitty-gt-claude-sessions)
 
