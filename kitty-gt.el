@@ -114,16 +114,18 @@ Row id is the kitty tab id (integer).  Rows are sorted by
            (kitty-gt-tabs--flat-tabs kitty-data))))
     (mapcar #'cdr (sort rows (lambda (a b) (> (car a) (car b)))))))
 
-(defvar kitty-gt-tabs-mode-map
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map tabulated-list-mode-map)
-    (define-key map (kbd "RET") #'kitty-gt-tabs-focus)
-    (define-key map (kbd "d")   #'kitty-gt-tabs-dired)
-    (define-key map (kbd "D")   #'kitty-gt-tabs-dired-other-window)
-    (define-key map (kbd "r")   #'kitty-gt-tabs-rename)
-    (define-key map (kbd "q")   #'quit-window)
-    map)
-  "Keymap for `kitty-gt-tabs-mode'.")
+(defvar kitty-gt-tabs-mode-map (make-sparse-keymap)
+  "Keymap for `kitty-gt-tabs-mode'.
+Bindings are (re)applied at load time by unconditional `define-key'
+calls below the defvar, so re-evaluating this file replaces stale
+bindings instead of leaving them in place.")
+
+(set-keymap-parent kitty-gt-tabs-mode-map tabulated-list-mode-map)
+(define-key kitty-gt-tabs-mode-map (kbd "RET") #'kitty-gt-tabs-focus)
+(define-key kitty-gt-tabs-mode-map (kbd "d")   #'kitty-gt-tabs-dired)
+(define-key kitty-gt-tabs-mode-map (kbd "D")   #'kitty-gt-tabs-dired-other-window)
+(define-key kitty-gt-tabs-mode-map (kbd "r")   #'kitty-gt-tabs-rename)
+(define-key kitty-gt-tabs-mode-map (kbd "q")   #'quit-window)
 
 (define-derived-mode kitty-gt-tabs-mode tabulated-list-mode
   "KittyTabs"
