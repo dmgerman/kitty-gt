@@ -126,6 +126,18 @@ per live Claude Code session as reported by
 runs the session by matching the session PID against =kitty @ ls=
 data.
 
+The buffer refreshes itself on a buffer-local timer.  Every
+=kitty-gt-claude-sessions-auto-refresh-interval= seconds (default
+=60=), the =agents --json= call runs asynchronously via
+=make-process=, so Emacs stays responsive even when the CLI is
+slow.  When the process exits, the parsed result is spliced into
+the tabulated-list and the buffer reprints in place, preserving
+point.  Overlapping refreshes are suppressed (a slow CLI cannot
+queue behind itself), and the timer is cancelled automatically
+when the buffer is killed.  Set the interval to =nil= to disable
+the timer; the manual =g= refresh remains synchronous and always
+available.
+
 ** Columns
 
 | Column         | Meaning                                                                             |
@@ -183,6 +195,7 @@ Public =defcustom= variables:
 | =kitty-gt-claude-sessions-command=                | =claude=             | Executable used for =agents --json=.  Override for a wrapper script.            |
 | =kitty-gt-claude-sessions-projects-dir=           | =~/.claude/projects= | Where Claude Code stores per-project JSONL transcripts.                         |
 | =kitty-gt-claude-sessions-prompt-max-length=      | =100=                | Character cap for the truncated Prompt column.                                  |
+| =kitty-gt-claude-sessions-auto-refresh-interval=  | =60=                 | Seconds between async refreshes of =*claude-sessions*=.  =nil= disables.        |
 
 * Notes
 

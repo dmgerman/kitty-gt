@@ -75,6 +75,16 @@ Longer prompts are truncated with a trailing ellipsis."
   :type 'integer
   :group 'kitty-gt-claude-sessions)
 
+(defcustom kitty-gt-claude-sessions-auto-refresh-interval 60
+  "Seconds between automatic refreshes of a `*claude-sessions*' buffer.
+The refresh runs `<kitty-gt-claude-sessions-command> agents --json'
+asynchronously (see `kitty-gt-claude-sessions--async-fetch') so
+Emacs is not blocked while the CLI runs.  Set to nil to disable
+the timer; the buffer can still be refreshed manually with `g'."
+  :type '(choice (const :tag "Disabled" nil)
+                 (integer :tag "Seconds"))
+  :group 'kitty-gt-claude-sessions)
+
 (defvar-local kitty-gt-claude-sessions--display-column 'cwd
   "Which content the last column of `kitty-gt-claude-sessions-mode' shows.
 Either `cwd' (the session's working directory) or `prompt' (the last
@@ -86,6 +96,22 @@ each list buffer can toggle independently.")
 0 = Last (default), then Status, Started, Kitty tab, last column
 \(CWD or Prompt\).  Incremented modulo 5 by
 `kitty-gt-claude-sessions-sort-cycle'.")
+
+(defvar-local kitty-gt-claude-sessions--refresh-timer nil
+  "Buffer-local repeating timer that drives auto-refresh, or nil.")
+
+(defvar-local kitty-gt-claude-sessions--async-process nil
+  "Currently in-flight async fetch process for this buffer, or nil.
+A non-nil value is used to drop overlapping refresh requests when the
+CLI is slower than one refresh interval.")
+
+(defvar-local kitty-gt-claude-sessions--async-cache nil
+  "Single-shot cache of the last async fetch result for this buffer.
+Populated by `kitty-gt-claude-sessions--async-sentinel' just before it
+reprints the tabulated-list; consumed (and cleared) by
+`kitty-gt-claude-sessions--entries' on the very next invocation.  When
+nil, `--entries' falls back to a synchronous fetch, which is what the
+manual `g' refresh path uses.")
 
 (defun kitty-gt-claude-sessions--fetch ()
   "Return the list of live Claude sessions as parsed JSON alists.
@@ -102,6 +128,104 @@ stdout.  Signals an error on non-zero exit."
                (buffer-substring-no-properties (point-min) (point-max))))
       (goto-char (point-min))
       (json-read))))
+
+(defun kitty-gt-claude-sessions--async-sentinel (proc target)
+  "Sentinel for the async `agents --json' fetch.
+When PROC exits successfully, parse its stdout as JSON, store it in
+TARGET's buffer-local `kitty-gt-claude-sessions--async-cache', and
+reprint the tabulated list so `kitty-gt-claude-sessions--entries'
+picks the cached data up.  A non-zero exit or JSON parse failure is
+logged to *Messages* without disturbing the current display."
+  (unless (process-live-p proc)
+    (let ((stdout (process-buffer proc))
+          (exit   (process-exit-status proc)))
+      (unwind-protect
+          (when (buffer-live-p target)
+            (with-current-buffer target
+              (setq kitty-gt-claude-sessions--async-process nil))
+            (cond
+             ((not (eq exit 0))
+              (message "kitty-gt-claude-sessions: %s agents --json exited %s"
+                       kitty-gt-claude-sessions-command exit))
+             (t
+              (let* ((json-array-type 'list)
+                     (json-object-type 'alist)
+                     (data (condition-case err
+                               (with-current-buffer stdout
+                                 (goto-char (point-min))
+                                 (json-read))
+                             (error
+                              (message "kitty-gt-claude-sessions: JSON parse failed: %s"
+                                       (error-message-string err))
+                              nil))))
+                (when data
+                  (with-current-buffer target
+                    (setq kitty-gt-claude-sessions--async-cache data)
+                    (let ((inhibit-read-only t))
+                      (tabulated-list-print t))))))))
+        (when (buffer-live-p stdout)
+          (kill-buffer stdout))))))
+
+(defun kitty-gt-claude-sessions--async-fetch (buf)
+  "Launch an asynchronous `agents --json' fetch targeting BUF.
+Does nothing if BUF already has a fetch in flight (overlap suppression
+prevents a slow CLI from queueing behind itself)."
+  (when (buffer-live-p buf)
+    (with-current-buffer buf
+      (unless (and kitty-gt-claude-sessions--async-process
+                   (process-live-p kitty-gt-claude-sessions--async-process))
+        (let* ((stdout (generate-new-buffer
+                        " *kitty-gt-claude-sessions-async*"))
+               (proc (condition-case err
+                         (make-process
+                          :name "kitty-gt-claude-sessions-fetch"
+                          :buffer stdout
+                          :command (list kitty-gt-claude-sessions-command
+                                         "agents" "--json")
+                          :noquery t
+                          :connection-type 'pipe
+                          :sentinel
+                          (lambda (p _event)
+                            (kitty-gt-claude-sessions--async-sentinel p buf)))
+                       (error
+                        (kill-buffer stdout)
+                        (message "kitty-gt-claude-sessions: could not launch %s: %s"
+                                 kitty-gt-claude-sessions-command
+                                 (error-message-string err))
+                        nil))))
+          (setq kitty-gt-claude-sessions--async-process proc))))))
+
+(defun kitty-gt-claude-sessions--timer-tick (buf)
+  "Timer callback: kick off an async refresh for BUF if it is still live.
+When BUF has been killed, cancel the timer that fired us so it does
+not linger."
+  (if (buffer-live-p buf)
+      (kitty-gt-claude-sessions--async-fetch buf)
+    (let ((self (with-current-buffer buf
+                  kitty-gt-claude-sessions--refresh-timer)))
+      (when self (cancel-timer self)))))
+
+(defun kitty-gt-claude-sessions--start-timer ()
+  "Arm the buffer-local auto-refresh timer, if enabled.
+Reads `kitty-gt-claude-sessions-auto-refresh-interval'; a nil interval
+disables the timer entirely.  Idempotent — a second call is a no-op if
+a timer is already running."
+  (when (and kitty-gt-claude-sessions-auto-refresh-interval
+             (null kitty-gt-claude-sessions--refresh-timer))
+    (setq kitty-gt-claude-sessions--refresh-timer
+          (run-with-timer
+           kitty-gt-claude-sessions-auto-refresh-interval
+           kitty-gt-claude-sessions-auto-refresh-interval
+           #'kitty-gt-claude-sessions--timer-tick
+           (current-buffer)))))
+
+(defun kitty-gt-claude-sessions--stop-timer ()
+  "Cancel the buffer-local auto-refresh timer if one is running.
+Attached to `kill-buffer-hook' locally by
+`kitty-gt-claude-sessions-mode' so no timer outlives its buffer."
+  (when kitty-gt-claude-sessions--refresh-timer
+    (cancel-timer kitty-gt-claude-sessions--refresh-timer)
+    (setq kitty-gt-claude-sessions--refresh-timer nil)))
 
 (defun kitty-gt-claude-sessions--pid-to-tab (pid kitty-data)
   "Return the kitty tab alist whose windows contain PID, or nil.
@@ -310,8 +434,16 @@ Rows are ordered by kitty MRU: currently-active tab first, then by
 `active_tab_history' (most recent first).  Sessions whose PID does not
 match any kitty tab sink to the bottom.  The last column shows the
 CWD or the last user prompt from the transcript, depending on the
-buffer-local `kitty-gt-claude-sessions--display-column'."
-  (let* ((sessions (kitty-gt-claude-sessions--fetch))
+buffer-local `kitty-gt-claude-sessions--display-column'.
+
+When the async timer has just landed a fresh result in
+`kitty-gt-claude-sessions--async-cache', this function consumes and
+clears that cache instead of shelling out synchronously.  When the
+cache is empty (manual `g' refresh, first population), it falls back
+to `kitty-gt-claude-sessions--fetch'."
+  (let* ((sessions (or (prog1 kitty-gt-claude-sessions--async-cache
+                         (setq kitty-gt-claude-sessions--async-cache nil))
+                       (kitty-gt-claude-sessions--fetch)))
          (kitty-data (kitty-gt--fetch-data))
          (ranks (kitty-gt--mru-rank-map kitty-data))
          (rows (mapcar
@@ -369,7 +501,10 @@ bindings instead of leaving them in place.")
   (setq tabulated-list-padding 1)
   (setq tabulated-list-entries #'kitty-gt-claude-sessions--entries)
   (setq tabulated-list-sort-key (kitty-gt-claude-sessions--sort-key-for-idx 0))
-  (tabulated-list-init-header))
+  (tabulated-list-init-header)
+  (add-hook 'kill-buffer-hook
+            #'kitty-gt-claude-sessions--stop-timer nil t)
+  (kitty-gt-claude-sessions--start-timer))
 
 (defun kitty-gt-claude-sessions--cycle-column-names ()
   "Return the five column names participating in the sort cycle.
