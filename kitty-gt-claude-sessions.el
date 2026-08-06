@@ -50,6 +50,7 @@
 
 (declare-function org-roam-node-from-id "ext:org-roam-node" (id))
 (declare-function org-roam-node-visit "ext:org-roam-node" (node &optional other-window force))
+(declare-function magit-status "ext:magit-status" (&optional directory cache))
 
 (defgroup kitty-gt-claude-sessions nil
   "List of live Claude Code sessions and their Kitty tabs."
@@ -465,6 +466,7 @@ to `kitty-gt-claude-sessions--fetch'."
                          (last-col (kitty-gt-claude-sessions--last-column-text cwd sid)))
                     (cons rank
                           (list (list :sid sid :pid pid
+                                      :cwd cwd
                                       :started started-secs
                                       :mtime mtime)
                                 (vector (kitty-gt-claude-sessions--format-status status)
@@ -486,6 +488,7 @@ bindings instead of leaving them in place.")
 (define-key kitty-gt-claude-sessions-mode-map (kbd "RET") #'kitty-gt-claude-sessions-jump)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "d")   #'kitty-gt-claude-sessions-dired)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "D")   #'kitty-gt-claude-sessions-dired-other-window)
+(define-key kitty-gt-claude-sessions-mode-map (kbd "m")   #'kitty-gt-claude-sessions-magit)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "o")   #'kitty-gt-claude-sessions-visit-node)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "O")   #'kitty-gt-claude-sessions-visit-node-other-window)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "r")   #'kitty-gt-claude-sessions-rename-tab)
@@ -610,9 +613,12 @@ Signals a `user-error' when no kitty tab hosts the session's PID."
         (message "Renamed kitty tab %d to %s" tab-id new-title)))))
 
 (defun kitty-gt-claude-sessions--row-cwd ()
-  "Return the CWD string for the row at point, or signal `user-error'."
-  (let* ((entry (tabulated-list-get-entry))
-         (cwd   (and entry (aref entry 4))))
+  "Return the CWD string for the row at point, or signal `user-error'.
+Reads the cwd from the row id plist rather than from the displayed
+vector: the last column is toggleable between CWD and Prompt, and the
+Kitty-tab-title column is not the cwd, so column indexing is fragile."
+  (let* ((id  (tabulated-list-get-id))
+         (cwd (and id (plist-get id :cwd))))
     (unless (and cwd (not (string-empty-p cwd)))
       (user-error "No CWD for this session"))
     cwd))
@@ -626,6 +632,19 @@ Signals a `user-error' when no kitty tab hosts the session's PID."
   "Open Dired on the CWD of the session at point in another window."
   (interactive)
   (dired-other-window (kitty-gt-claude-sessions--row-cwd)))
+
+(defun kitty-gt-claude-sessions-magit ()
+  "Open `magit-status' on the CWD of the session at point.
+Magit is an optional runtime dependency: this command signals a
+`user-error' when `magit-status' is not defined so the rest of the
+buffer keeps working for users who do not have magit installed.
+Magit itself decides how to display the status buffer (per
+`magit-display-buffer-function') and whether to offer `git init'
+when the CWD is not yet a git repository."
+  (interactive)
+  (unless (fboundp 'magit-status)
+    (user-error "Magit is not loaded"))
+  (magit-status (kitty-gt-claude-sessions--row-cwd)))
 
 (defun kitty-gt-claude-sessions-copy-id ()
   "Copy the session ID at point to the kill ring."

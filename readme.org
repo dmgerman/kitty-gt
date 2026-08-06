@@ -170,6 +170,7 @@ active; toggling back to CWD does not re-scan any JSONL files.
 | =O=   | Same, in another window                                                          |
 | =d=   | Dired on the session's cwd (this window)                                         |
 | =D=   | Dired on the session's cwd (other window)                                        |
+| =m=   | =magit-status= on the session's cwd (requires =magit=)                           |
 | =r=   | Rename the host Kitty tab                                                        |
 | =s=   | Cycle sort: Last → Status → Started → Kitty tab → CWD/Prompt → Last              |
 | =S=   | tabulated-list's built-in per-column sort                                        |

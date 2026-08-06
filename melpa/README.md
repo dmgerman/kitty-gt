@@ -29,7 +29,7 @@ The `readme.org`, `LICENSE`, `Makefile`, `.github/`, and this
 
 ## Deliberate omissions from `Package-Requires`
 
-Two runtime dependencies are handled as *optional* and do not appear
+Three runtime dependencies are handled as *optional* and do not appear
 in any file's `Package-Requires` header:
 
 - **`org-roam`** — `kitty-gt-claude-sessions.el` binds `o` / `O` to
@@ -39,6 +39,12 @@ in any file's `Package-Requires` header:
   the buffer's functionality (RET focus, s sort, t toggle, r rename,
   w copy uuid, g refresh) with no dependency pulled in.
 
+- **`magit`** — `kitty-gt-claude-sessions.el` binds `m` to
+  `magit-status` on the session's cwd. `magit-status` is
+  `declare-function`'d and the command guards on `fboundp`, raising
+  a `user-error` when magit is not loaded. Users without magit keep
+  every other key.
+
 - **`hammerspoon-do`** — `kitty-gt-focus-app' calls
   [hammerspoon-do](https://github.com/dmgerman/hammerspoon.el) to raise
   the Kitty application after a tab switch on macOS. The function is
@@ -46,6 +52,6 @@ in any file's `Package-Requires` header:
   Linux / users without Hammerspoon get every other feature; only the
   auto-raise on tab switch is skipped.
 
-Making either of these a hard dependency would exclude the users
-they don't apply to. Both are documented in the module's
+Making any of these a hard dependency would exclude the users
+they don't apply to. All three are documented in the module's
 `Commentary:` block and in the top-level `readme.org`.
