@@ -1,14 +1,27 @@
 ;;; kitty-gt-claude-sessions.el --- Buffer of live Claude Code sessions by Kitty tab  -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2025-2026  Daniel M German
+;; Copyright (C) 2025-2026  Daniel M. German <dmg@turingmachine.org>
 
-;; Author: Daniel M German <dmg@turingmachine.org>
-;; URL: https://github.com/dmgerman/kitty-gt
-;; Version: 0.1.0
-;; Package-Requires: ((emacs "27.1") (kitty-gt "0.1.0"))
+;; Author: Daniel M. German <dmg@turingmachine.org>
+;; Assisted-by: Claude:claude-opus-4-7
+;; Maintainer: Daniel M. German <dmg@turingmachine.org>
 ;; Keywords: terminals, tools, convenience, processes
+;; URL: https://github.com/dmgerman/kitty-gt
 
-;; This file is not part of GNU Emacs.
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;;
+;; This program is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 ;;; Commentary:
 
@@ -33,10 +46,10 @@
 (require 'subr-x)
 (require 'tabulated-list)
 (require 'dired)
-(require 'kitty-gt-core)
+(require 'kitty-gt)
 
-(declare-function org-roam-node-from-id "org-roam-node" (id))
-(declare-function org-roam-node-visit "org-roam-node" (node &optional other-window force))
+(declare-function org-roam-node-from-id "ext:org-roam-node" (id))
+(declare-function org-roam-node-visit "ext:org-roam-node" (node &optional other-window force))
 
 (defgroup kitty-gt-claude-sessions nil
   "List of live Claude Code sessions and their Kitty tabs."
@@ -110,8 +123,8 @@ KITTY-DATA is the result of `kitty-gt--fetch-data'."
 
 (defun kitty-gt-claude-sessions--encode-cwd (cwd)
   "Encode CWD the way Claude Code names its per-project directory.
-Both `/' and `.' become `-'.  A leading `/Users/dmg/.emacs.d' turns
-into `-Users-dmg--emacs-d'."
+Both `/' and `.' become `-'.  For example, a leading `/some/dot.dir'
+turns into `-some-dot-dir'."
   (replace-regexp-in-string "[./]" "-" cwd))
 
 (defun kitty-gt-claude-sessions--session-log-file (cwd session-id)
@@ -251,7 +264,7 @@ Returns \"?\" when SECS is not a number."
   (kitty-gt-claude-sessions--format-relative
    (and (numberp ms) (/ ms 1000.0))))
 
-;; Numeric-sort helper now lives in `kitty-gt-core' as
+;; Numeric-sort helper now lives in `kitty-gt' as
 ;; `kitty-gt--id-numeric-sort'; see the sort keys on entry id plists.
 
 (defun kitty-gt-claude-sessions--last-column-text (cwd sid)
@@ -470,12 +483,12 @@ Signals a `user-error' when no kitty tab hosts the session's PID."
     cwd))
 
 (defun kitty-gt-claude-sessions-dired ()
-  "Open dired on the CWD of the session at point (in the current window)."
+  "Open Dired on the CWD of the session at point (in the current window)."
   (interactive)
   (dired (kitty-gt-claude-sessions--row-cwd)))
 
 (defun kitty-gt-claude-sessions-dired-other-window ()
-  "Open dired on the CWD of the session at point in another window."
+  "Open Dired on the CWD of the session at point in another window."
   (interactive)
   (dired-other-window (kitty-gt-claude-sessions--row-cwd)))
 
@@ -527,5 +540,10 @@ See `kitty-gt-claude-sessions-visit-node' for the id lookup rule."
     (pop-to-buffer buf)))
 
 (provide 'kitty-gt-claude-sessions)
+
+
+;; Local Variables:
+;; package-lint-main-file: "kitty-gt.el"
+;; End:
 
 ;;; kitty-gt-claude-sessions.el ends here

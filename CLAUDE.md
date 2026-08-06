@@ -21,14 +21,29 @@ commands, keys, columns, or `defcustom` variables.
 - **Mode keymaps: bare `defvar` + top-level `define-key`.** Do not
   wrap bindings inside the `defvar` init form; `defvar` short-circuits
   on reload and the new bindings would not take effect. See the
-  keymap defvars in `kitty-gt.el` and `kitty-gt-claude-sessions.el`
-  for the pattern.
+  keymap defvars in `kitty-gt-tab-manager.el` and
+  `kitty-gt-claude-sessions.el` for the pattern.
+
+## File layout
+
+- `kitty-gt.el` — primary file, the remote-control primitives;
+  `provide 'kitty-gt`, `require`'d by the two siblings.
+- `kitty-gt-tab-manager.el` — the tabulated-list buffer;
+  `provide 'kitty-gt-tab-manager`.
+- `kitty-gt-claude-sessions.el` — the Claude-sessions companion;
+  `provide 'kitty-gt-claude-sessions`.
+
+Package-lint requires each file's public symbols to be prefixed
+with the file's basename (`kitty-gt-*`, `kitty-gt-tab-manager-*`,
+`kitty-gt-claude-sessions-*`). Do not add `kitty-gt-*` symbols to
+the sibling files, and do not add `kitty-gt-tab-manager-*` symbols
+to the primary.
 
 ## Soft dependencies
 
-- `kitty-gt.el` must not `require` `kitty-gt-claude-sessions`. The
-  Claude column in the tab manager is gated on
-  `kitty-gt-tab-manager-show-claude-column` **and** on
+- `kitty-gt-tab-manager.el` must not `require`
+  `kitty-gt-claude-sessions`. The Claude column in the tab manager
+  is gated on `kitty-gt-tab-manager-show-claude-column` **and** on
   `(fboundp 'kitty-gt-claude-sessions--fetch)`. Wrap the shell-out
   in `condition-case` so a missing or broken `claude` CLI does not
   break the tab-manager buffer.

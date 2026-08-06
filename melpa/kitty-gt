@@ -1,0 +1,6 @@
+(kitty-gt
+ :fetcher github
+ :repo "dmgerman/kitty-gt"
+ :files ("kitty-gt.el"
+         "kitty-gt-tab-manager.el"
+         "kitty-gt-claude-sessions.el"))
