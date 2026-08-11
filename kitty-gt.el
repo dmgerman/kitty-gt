@@ -64,7 +64,7 @@
 ;; ============================================================================
 
 (defun kitty-gt--id-numeric-sort (key)
-  "Return a predicate that sorts tabulated-list entries by numeric plist KEY.
+  "Return a predicate to sort a tabulated-list entries by numeric plist KEY.
 KEY is a keyword stored on the entry id plist (e.g. `:mtime',
 `:started', `:pid').  Missing / non-numeric values sort as -infinity,
 which under ascending order puts them first and under descending
@@ -111,7 +111,8 @@ Uses $KITTY_LISTEN_ON if set."
 
 (defun kitty-gt-run (args)
   "Execute a Kitty remote control command using `kitty @'.
-ARGS is a list of strings, e.g. \\='(\"focus-window\" \"--match\" \"title:vim\").
+ARGS is a list of strings, e.g.
+\\='(\"focus-window\" \"--match\" \"title:vim\").
 
 Scans /tmp to find the socket (detects PID-based socket names like kitty-2930=).
 Uses $KITTY_LISTEN_ON if set.
