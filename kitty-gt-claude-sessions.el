@@ -35,7 +35,8 @@
 ;; `~/.claude/projects/<enc-cwd>/<sessionId>.jsonl'.  Default sort is
 ;; Last-active newest first.  Keys: RET focuses the kitty tab; o / O
 ;; visit the org-roam node whose id is `claude-<sessionId>' in this
-;; window / another window; s cycles the sort key through Last ->
+;; window / another window; TAB shows it in another window but keeps
+;; point in `*claude-sessions*'; s cycles the sort key through Last ->
 ;; Status -> Started -> Kitty tab -> (CWD|Prompt); t toggles CWD /
 ;; Prompt; r renames the tab; w copies the session UUID; g refreshes.
 
@@ -491,6 +492,7 @@ bindings instead of leaving them in place.")
 (define-key kitty-gt-claude-sessions-mode-map (kbd "m")   #'kitty-gt-claude-sessions-magit)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "o")   #'kitty-gt-claude-sessions-visit-node)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "O")   #'kitty-gt-claude-sessions-visit-node-other-window)
+(define-key kitty-gt-claude-sessions-mode-map (kbd "TAB") #'kitty-gt-claude-sessions-preview-node)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "r")   #'kitty-gt-claude-sessions-rename-tab)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "s")   #'kitty-gt-claude-sessions-sort-cycle)
 (define-key kitty-gt-claude-sessions-mode-map (kbd "t")   #'kitty-gt-claude-sessions-toggle-column)
@@ -682,6 +684,18 @@ such node exists."
 See `kitty-gt-claude-sessions-visit-node' for the id lookup rule."
   (interactive)
   (kitty-gt-claude-sessions--visit-org-roam-node t))
+
+(defun kitty-gt-claude-sessions-preview-node ()
+  "Display the org-roam node for the session at point in another window.
+Unlike `kitty-gt-claude-sessions-visit-node-other-window', selection
+stays in `*claude-sessions*' so the next row can be previewed without
+returning focus by hand.  If the node's buffer is already visible in
+some window that window is reused; otherwise Emacs opens another
+window per `display-buffer-alist'.  See
+`kitty-gt-claude-sessions-visit-node' for the id lookup rule."
+  (interactive)
+  (save-selected-window
+    (kitty-gt-claude-sessions--visit-org-roam-node t)))
 
 ;;;###autoload
 (defun kitty-gt-claude-sessions ()

@@ -167,7 +167,8 @@ active; toggling back to CWD does not re-scan any JSONL files.
 |-------+----------------------------------------------------------------------------------|
 | =RET= | Switch focus to the Kitty tab hosting the session                                |
 | =o=   | Visit the org-roam node with id =claude-<sessionId>= in this window              |
-| =O=   | Same, in another window                                                          |
+| =O=   | Same, in another window (selection moves to it)                                  |
+| =TAB= | Same, in another window, but keep selection in =*claude-sessions*= (preview)     |
 | =d=   | Dired on the session's cwd (this window)                                         |
 | =D=   | Dired on the session's cwd (other window)                                        |
 | =m=   | =magit-status= on the session's cwd (requires =magit=)                           |
@@ -179,9 +180,9 @@ active; toggling back to CWD does not re-scan any JSONL files.
 | =g=   | Refresh                                                                          |
 | =q=   | Quit window                                                                      |
 
-The =o= / =O= commands signal =user-error= when no org-roam node
-with the derived id exists — they do not fall back to prompting for
-one.
+The =o=, =O=, and =TAB= commands signal =user-error= when no
+org-roam node with the derived id exists — they do not fall back to
+prompting for one.
 
 * Configuration
 :PROPERTIES:
