@@ -8,7 +8,7 @@
 ;; Keywords: terminals, tools, convenience
 ;; URL: https://github.com/dmgerman/kitty-gt
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "30"))
+;; Package-Requires: ((emacs "30.1"))
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;

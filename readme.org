@@ -20,7 +20,7 @@ Also provides two tabulated-list managers:
 
 * Requirements
 
-- Emacs 27.1 or newer.
+- Emacs 30.1 or newer.
 - macOS.  The =kitty-gt-focus-app= helper calls Hammerspoon's
   =dmgAppMgr= to raise the Kitty application after switching tabs.
 - The =kitty= executable on =PATH= and Kitty configured for remote
