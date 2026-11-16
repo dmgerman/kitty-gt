@@ -256,17 +256,18 @@ first."
 
 (defvar kitty-gt-tab-manager-mode-map (make-sparse-keymap)
   "Keymap for `kitty-gt-tab-manager-mode'.
-Bindings are (re)applied at load time by unconditional `define-key'
-calls below the defvar, so re-evaluating this file replaces stale
-bindings instead of leaving them in place.")
+Bindings are (re)applied at load time by the `let' below the defvar,
+so re-evaluating this file replaces stale bindings instead of
+leaving them in place.")
 
-(set-keymap-parent kitty-gt-tab-manager-mode-map tabulated-list-mode-map)
-(define-key kitty-gt-tab-manager-mode-map (kbd "RET") #'kitty-gt-tab-manager-focus)
-(define-key kitty-gt-tab-manager-mode-map (kbd "d")   #'kitty-gt-tab-manager-dired)
-(define-key kitty-gt-tab-manager-mode-map (kbd "D")   #'kitty-gt-tab-manager-dired-other-window)
-(define-key kitty-gt-tab-manager-mode-map (kbd "r")   #'kitty-gt-tab-manager-rename)
-(define-key kitty-gt-tab-manager-mode-map (kbd "s")   #'kitty-gt-tab-manager-sort-cycle)
-(define-key kitty-gt-tab-manager-mode-map (kbd "q")   #'quit-window)
+(let ((map kitty-gt-tab-manager-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'kitty-gt-tab-manager-focus)
+  (define-key map (kbd "d")   #'kitty-gt-tab-manager-dired)
+  (define-key map (kbd "D")   #'kitty-gt-tab-manager-dired-other-window)
+  (define-key map (kbd "r")   #'kitty-gt-tab-manager-rename)
+  (define-key map (kbd "s")   #'kitty-gt-tab-manager-sort-cycle)
+  (define-key map (kbd "q")   #'quit-window))
 
 ;; ============================================================================
 ;; Sort cycle

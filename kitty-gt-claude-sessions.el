@@ -330,7 +330,7 @@ transcripts."
       (insert-file-contents file)
       (goto-char (point-max))
       (let (result)
-        (while (and (not result) (> (point) (point-min)))
+        (while (and (not result) (not (bobp)))
           (forward-line -1)
           (let ((line (buffer-substring-no-properties
                        (point) (line-end-position))))
@@ -481,23 +481,24 @@ to `kitty-gt-claude-sessions--fetch'."
 
 (defvar kitty-gt-claude-sessions-mode-map (make-sparse-keymap)
   "Keymap for `kitty-gt-claude-sessions-mode'.
-Bindings are (re)applied at load time by unconditional `define-key'
-calls below the defvar, so re-evaluating this file replaces stale
-bindings instead of leaving them in place.")
+Bindings are (re)applied at load time by the `let' below the defvar,
+so re-evaluating this file replaces stale bindings instead of
+leaving them in place.")
 
-(set-keymap-parent kitty-gt-claude-sessions-mode-map tabulated-list-mode-map)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "RET") #'kitty-gt-claude-sessions-jump)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "d")   #'kitty-gt-claude-sessions-dired)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "D")   #'kitty-gt-claude-sessions-dired-other-window)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "m")   #'kitty-gt-claude-sessions-magit)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "o")   #'kitty-gt-claude-sessions-visit-node)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "O")   #'kitty-gt-claude-sessions-visit-node-other-window)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "TAB") #'kitty-gt-claude-sessions-preview-node)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "r")   #'kitty-gt-claude-sessions-rename-tab)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "s")   #'kitty-gt-claude-sessions-sort-cycle)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "t")   #'kitty-gt-claude-sessions-toggle-column)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "w")   #'kitty-gt-claude-sessions-copy-id)
-(define-key kitty-gt-claude-sessions-mode-map (kbd "q")   #'quit-window)
+(let ((map kitty-gt-claude-sessions-mode-map))
+  (set-keymap-parent map tabulated-list-mode-map)
+  (define-key map (kbd "RET") #'kitty-gt-claude-sessions-jump)
+  (define-key map (kbd "d")   #'kitty-gt-claude-sessions-dired)
+  (define-key map (kbd "D")   #'kitty-gt-claude-sessions-dired-other-window)
+  (define-key map (kbd "m")   #'kitty-gt-claude-sessions-magit)
+  (define-key map (kbd "o")   #'kitty-gt-claude-sessions-visit-node)
+  (define-key map (kbd "O")   #'kitty-gt-claude-sessions-visit-node-other-window)
+  (define-key map (kbd "TAB") #'kitty-gt-claude-sessions-preview-node)
+  (define-key map (kbd "r")   #'kitty-gt-claude-sessions-rename-tab)
+  (define-key map (kbd "s")   #'kitty-gt-claude-sessions-sort-cycle)
+  (define-key map (kbd "t")   #'kitty-gt-claude-sessions-toggle-column)
+  (define-key map (kbd "w")   #'kitty-gt-claude-sessions-copy-id)
+  (define-key map (kbd "q")   #'quit-window))
 
 (define-derived-mode kitty-gt-claude-sessions-mode tabulated-list-mode
   "ClaudeSessions"

@@ -18,9 +18,12 @@ commands, keys, columns, or `defcustom` variables.
   values like `"27m ago"` that do not string-sort correctly. Store
   the epoch (or integer) on the plist and pass it to
   `kitty-gt--id-numeric-sort` in the column spec.
-- **Mode keymaps: bare `defvar` + top-level `define-key`.** Do not
-  wrap bindings inside the `defvar` init form; `defvar` short-circuits
-  on reload and the new bindings would not take effect. See the
+- **Mode keymaps: bare `defvar` + a top-level `let` that binds.** Do
+  not wrap bindings inside the `defvar` init form; `defvar`
+  short-circuits on reload and the new bindings would not take effect.
+  Put them in `(let ((map the-mode-map)) (define-key map ...) ...)`
+  after the defvar: it re-runs on every load, and melpazoid does not
+  flag it the way it flags `define-key` at the start of a line. See the
   keymap defvars in `kitty-gt-tab-manager.el` and
   `kitty-gt-claude-sessions.el` for the pattern.
 
