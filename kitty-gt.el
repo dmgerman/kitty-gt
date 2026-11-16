@@ -49,7 +49,7 @@
 ;; underlying protocol.
 ;;
 ;; This file targets macOS; the tab-focus flow calls
-;; `hammerspoon-do' to raise the Kitty application after switching.
+;; `hammerspoon-application-focus' to raise the Kitty application after switching.
 ;; The Hammerspoon dependency is optional and gated by `fboundp'.
 
 ;;; Code:
@@ -134,13 +134,15 @@ If the command execution fails, reports the error to the user."
         (message "Kitty command failed with status %d: %s" status (string-join args " ")))
       (string-trim output))))
 
-(declare-function hammerspoon-do "ext:hammerspoon" (script))
+(declare-function hammerspoon-application-focus "ext:hammerspoon" (bundle-id))
 
 ;;;###autoload
 (defun kitty-gt-focus-app ()
-  "Switch to Kitty by bundle ID using Hammerspoon's appMgr."
+  "Bring Kitty forward through Hammerspoon, finding it by bundle ID.
+Do nothing when hammerspoon.el is not loaded."
   (interactive)
-  (hammerspoon-do "dmgAppMgr:switch_by_bundle_id('net.kovidgoyal.kitty')"))
+  (when (fboundp 'hammerspoon-application-focus)
+    (hammerspoon-application-focus "net.kovidgoyal.kitty")))
 
 ;; ============================================================================
 ;; OS WINDOW DISPLAY & SELECTION: Interactive OS window operations
