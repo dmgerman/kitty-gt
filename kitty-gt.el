@@ -649,6 +649,107 @@ Returns t if the process is found, nil otherwise."
                 (string= (car (alist-get 'cmdline proc)) process-name))
               processes)))
 
+;; ============================================================================
+;; Text scaling of the list buffers
+;; ============================================================================
+
+;; `tabulated-list' lines its columns up with `(space :align-to N)'
+;; display specs, in the header line and in every row.  N counts the
+;; frame's canonical character width, which `text-scale-mode' does not
+;; change: the text grows but the column stops stay where they were.
+;; A cell that then runs past the next stop pushes the rest of its row
+;; to the right, and since cells differ in length every row ends up
+;; shifted by a different amount.  A face-relative unit such as
+;; `(N . default)' does not help, as it is not measured in characters
+;; of the scaled font.  So each stop is multiplied by the ratio of the
+;; buffer's character width to the frame's, keeping the unscaled stop
+;; in a text property of its own so that rescaling always starts from
+;; the original.
+;;
+;; The code lives here so that both `kitty-gt-tab-manager-mode' and
+;; `kitty-gt-claude-sessions-mode' can use it without either file
+;; requiring the other; each mode calls
+;; `kitty-gt--install-text-scaling' from its body.
+
+(defconst kitty-gt--scaled-modes
+  '(kitty-gt-tab-manager-mode kitty-gt-claude-sessions-mode)
+  "Major modes whose column stops follow the text scale.")
+
+(defun kitty-gt--scale-ratio ()
+  "Return the current buffer's character width over the frame's."
+  (/ (float (default-font-width)) (frame-char-width)))
+
+(defun kitty-gt--align-stop (spec)
+  "Return the unscaled column stop of the display SPEC, or nil.
+Rows carry `(space :align-to N)'; the header line carries
+`(space :align-to (+ OFFSET N))', OFFSET being the line-number
+indent, which needs no scaling."
+  (when (eq (car-safe spec) 'space)
+    (let ((stop (plist-get (cdr spec) :align-to)))
+      (cond ((numberp stop) stop)
+            ((and (eq (car-safe stop) '+) (numberp (nth 2 stop)))
+             (nth 2 stop))))))
+
+(defun kitty-gt--scaled-spec (spec base ratio)
+  "Return the display SPEC with its column stop set to BASE times RATIO."
+  (let ((stop (plist-get (cdr spec) :align-to)))
+    `(space :align-to ,(if (numberp stop)
+                           (* base ratio)
+                         `(+ ,(nth 1 stop) ,(* base ratio))))))
+
+(defun kitty-gt--scale-stops (object ratio)
+  "Scale every column stop in OBJECT by RATIO.
+OBJECT is a string, or nil for the current buffer."
+  (let ((end (if object (length object) (point-max))))
+    (cl-loop
+     for pos = (if object 0 (point-min))
+     then (next-single-property-change pos 'display object end)
+     while (< pos end)
+     do (let* ((spec (get-text-property pos 'display object))
+               (base (or (get-text-property pos 'kitty-gt-stop object)
+                         (kitty-gt--align-stop spec))))
+          (when (and base (kitty-gt--align-stop spec))
+            (add-text-properties
+             pos (next-single-property-change pos 'display object end)
+             (list 'display (kitty-gt--scaled-spec spec base ratio)
+                   'kitty-gt-stop base)
+             object))))))
+
+(defun kitty-gt--rescale (&rest _)
+  "Scale the column stops of the rows and the header to the text scale.
+Run from `text-scale-mode-hook', and after `tabulated-list-print'
+and `tabulated-list-init-header', which lay the stops out afresh.
+A no-op in buffers not derived from a mode in
+`kitty-gt--scaled-modes'."
+  (when (derived-mode-p kitty-gt--scaled-modes)
+    (let ((ratio (kitty-gt--scale-ratio))
+          (inhibit-read-only t))
+      (with-silent-modifications
+        (kitty-gt--scale-stops nil ratio))
+      (when (consp header-line-format)
+        (seq-each (lambda (part)
+                    (when (stringp part)
+                      (kitty-gt--scale-stops part ratio)))
+                  header-line-format)
+        (force-mode-line-update)))))
+
+(defun kitty-gt--install-text-scaling ()
+  "Keep the current list buffer's columns aligned under `text-scale-mode'.
+Called from the body of each mode in `kitty-gt--scaled-modes'
+rather than at load time, so that loading the package changes
+nothing outside it.  Adding the same advice again is a no-op, and
+`kitty-gt--rescale' acts only in buffers of those modes."
+  (advice-add 'tabulated-list-print :after #'kitty-gt--rescale)
+  (advice-add 'tabulated-list-init-header :after #'kitty-gt--rescale)
+  (add-hook 'text-scale-mode-hook #'kitty-gt--rescale nil t))
+
+(defun kitty-gt-unload-function ()
+  "Remove the text-scaling advice, for `unload-feature'.
+Return nil so the rest of the unloading proceeds as usual."
+  (advice-remove 'tabulated-list-print #'kitty-gt--rescale)
+  (advice-remove 'tabulated-list-init-header #'kitty-gt--rescale)
+  nil)
+
 (provide 'kitty-gt)
 
 ;;; kitty-gt.el ends here

@@ -35,6 +35,8 @@ commands, keys, columns, or `defcustom` variables.
   `provide 'kitty-gt-tab-manager`.
 - `kitty-gt-claude-sessions.el` — the Claude-sessions companion;
   `provide 'kitty-gt-claude-sessions`.
+- `tests/` — ERT suite, run by `make test`;
+  `kitty-gt-test-helper.el` holds the shared scaffolding.
 
 Package-lint requires each file's public symbols to be prefixed
 with the file's basename (`kitty-gt-*`, `kitty-gt-tab-manager-*`,
@@ -50,6 +52,29 @@ to the primary.
   `(fboundp 'kitty-gt-claude-sessions--fetch)`. Wrap the shell-out
   in `condition-case` so a missing or broken `claude` CLI does not
   break the tab-manager buffer.
+
+## Advice and text scaling
+
+- **`text-scale-mode` misaligns `tabulated-list` columns.** Rows and
+  the header line align with `(space :align-to N)`, N in the frame's
+  canonical character width, which a text scale does not change: the
+  text grows, the stops do not, and every row shifts by a different
+  amount. `(N . default)` is not a fix (it is not characters of the
+  scaled font).
+- The fix lives once, in `kitty-gt.el` (section "Text scaling of the
+  list buffers"), so both list files can use it without requiring each
+  other. `kitty-gt--rescale` multiplies each stop by
+  `kitty-gt--scale-ratio`, keeping the unscaled stop in the
+  `kitty-gt-stop` text property so rescaling never compounds.
+- It is the only advice the package installs: `:after` on
+  `tabulated-list-print` and `tabulated-list-init-header`, plus a
+  buffer-local `text-scale-mode-hook`. Both mode bodies call
+  `kitty-gt--install-text-scaling`; nothing is installed at load time
+  (melpazoid flags that). `kitty-gt--rescale` is a no-op outside the
+  modes in `kitty-gt--scaled-modes`; add a new list mode there.
+  `kitty-gt-unload-function` removes the advice for `unload-feature`.
+- The code is a deliberate per-package copy of `org-roam-gt-list`'s;
+  do not make one depend on the other.
 
 ## Session transcript encoding
 
@@ -68,6 +93,13 @@ to the primary.
 
 ## Testing loop
 
+- `make test` runs the ERT suite in `tests/` (CI runs it too).
+  Tests never talk to Kitty or the `claude` CLI: they enter a list
+  mode in a temp buffer and give it literal entries
+  (`kitty-gt-test-with-list-buffer`). Batch Emacs has no pixels, so
+  the text-scale ratio is 1 there; tests stub `kitty-gt--scale-ratio`.
+- `make check` (compile, package-lint, checkdoc, check-declare, test)
+  under both Emacs 30 and 31 before pushing: `make check-ci`.
 - Byte-compile with
   `emacs -Q --batch -L modules/kitty-gt -f batch-byte-compile <files>`.
   Delete the resulting `*.elc` afterwards — the module directory's

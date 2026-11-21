@@ -507,6 +507,9 @@ leaving them in place.")
   (setq tabulated-list-padding 1)
   (setq tabulated-list-entries #'kitty-gt-claude-sessions--entries)
   (setq tabulated-list-sort-key (kitty-gt-claude-sessions--sort-key-for-idx 0))
+  ;; Keep the columns aligned under `text-scale-mode'; see "Text
+  ;; scaling of the list buffers" in kitty-gt.el.
+  (kitty-gt--install-text-scaling)
   (tabulated-list-init-header)
   (add-hook 'kill-buffer-hook
             #'kitty-gt-claude-sessions--stop-timer nil t)

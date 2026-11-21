@@ -20,7 +20,7 @@ EL_FILES = kitty-gt.el \
 # tool itself.
 DEPS = package-lint
 
-# No suite yet; `make test' reports the skip until tests/*.el appears.
+# ERT suite; `make test' loads every tests/*.el and runs it.
 TEST_DIR = tests
 
 include Makefile.common

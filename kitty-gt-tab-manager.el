@@ -324,6 +324,9 @@ new column (or disappears in the MRU state)."
   (setq tabulated-list-padding 1)
   (setq tabulated-list-entries #'kitty-gt-tab-manager--entries)
   (setq tabulated-list-sort-key nil)
+  ;; Keep the columns aligned under `text-scale-mode'; see "Text
+  ;; scaling of the list buffers" in kitty-gt.el.
+  (kitty-gt--install-text-scaling)
   (tabulated-list-init-header))
 
 (defun kitty-gt-tab-manager--row-id ()
