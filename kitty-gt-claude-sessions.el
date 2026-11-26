@@ -197,23 +197,35 @@ prevents a slow CLI from queueing behind itself)."
                         nil))))
           (setq kitty-gt-claude-sessions--async-process proc))))))
 
+(defun kitty-gt-claude-sessions--buffer-timers (buf)
+  "Return the running auto-refresh timers of BUF, from `timer-list'.
+Found by their function and argument rather than the buffer-local
+variable, which BUF no longer has once it is killed, and which loses
+the timer when the mode is entered again in BUF."
+  (seq-filter (lambda (timer)
+                (and (eq (timer--function timer)
+                         #'kitty-gt-claude-sessions--timer-tick)
+                     (equal (timer--args timer) (list buf))))
+              timer-list))
+
 (defun kitty-gt-claude-sessions--timer-tick (buf)
   "Timer callback: kick off an async refresh for BUF if it is still live.
-When BUF has been killed, cancel the timer that fired us so it does
-not linger."
+When BUF has been killed, cancel the timers that refresh it, this one
+among them, so they do not linger."
   (if (buffer-live-p buf)
       (kitty-gt-claude-sessions--async-fetch buf)
-    (let ((self (with-current-buffer buf
-                  kitty-gt-claude-sessions--refresh-timer)))
-      (when self (cancel-timer self)))))
+    (mapc #'cancel-timer (kitty-gt-claude-sessions--buffer-timers buf))))
 
 (defun kitty-gt-claude-sessions--start-timer ()
   "Arm the buffer-local auto-refresh timer, if enabled.
 Reads `kitty-gt-claude-sessions-auto-refresh-interval'; a nil interval
 disables the timer entirely.  Idempotent — a second call is a no-op if
-a timer is already running."
+a timer is already running.  A timer left running by an earlier entry
+into the mode, which lost track of it, is cancelled first."
   (when (and kitty-gt-claude-sessions-auto-refresh-interval
              (null kitty-gt-claude-sessions--refresh-timer))
+    (mapc #'cancel-timer
+          (kitty-gt-claude-sessions--buffer-timers (current-buffer)))
     (setq kitty-gt-claude-sessions--refresh-timer
           (run-with-timer
            kitty-gt-claude-sessions-auto-refresh-interval
@@ -222,12 +234,14 @@ a timer is already running."
            (current-buffer)))))
 
 (defun kitty-gt-claude-sessions--stop-timer ()
-  "Cancel the buffer-local auto-refresh timer if one is running.
+  "Cancel every auto-refresh timer of this buffer.
 Attached to `kill-buffer-hook' locally by
-`kitty-gt-claude-sessions-mode' so no timer outlives its buffer."
-  (when kitty-gt-claude-sessions--refresh-timer
-    (cancel-timer kitty-gt-claude-sessions--refresh-timer)
-    (setq kitty-gt-claude-sessions--refresh-timer nil)))
+`kitty-gt-claude-sessions-mode' so no timer outlives its buffer.
+Every one, not only the buffer-local one: entering the mode again in
+the buffer, as `kitty-gt-claude-sessions' does, forgets the timer it
+had started."
+  (mapc #'cancel-timer (kitty-gt-claude-sessions--buffer-timers (current-buffer)))
+  (setq kitty-gt-claude-sessions--refresh-timer nil))
 
 (defun kitty-gt-claude-sessions--pid-to-tab (pid kitty-data)
   "Return the kitty tab alist whose windows contain PID, or nil.
